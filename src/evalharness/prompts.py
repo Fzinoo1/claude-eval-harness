@@ -38,10 +38,10 @@ ANSWER_TOOL = {
 }
 
 BASELINE = """You answer questions from members of the Harrowgate Staff Pension Plan. \
-Use the documents below. Record your reply with the record_answer tool."""
+Use the documents below. Keep each answer under 80 words. Record your reply with the record_answer tool."""
 
 STRICT = """You answer questions from members of the Harrowgate Staff Pension Plan. \
-Record every reply with the record_answer tool.
+Keep each answer under 80 words. Record every reply with the record_answer tool.
 
 Rules:
 1. Answer only from the documents below. Do not use anything you know about pensions from elsewhere, \

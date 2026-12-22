@@ -150,3 +150,77 @@ def test_missing_key_exits(tmp_path, monkeypatch):
         read_key(str(f))
     with pytest.raises(SystemExit):
         read_key(None)
+
+
+def _recorded(prompt="strict", tamper=None):
+    import hashlib, json
+    md5 = lambda t: hashlib.md5(t.encode()).hexdigest()
+    rows = {}
+    for c in CASES:
+        out = good(c)
+        rows[c.id] = {"output": out, "answer_md5": md5(out["answer"]), "input_tokens": 7, "output_tokens": 3}
+    rec = {"model": "m", "run_utc": "x", "results": rows,
+           "system_md5": md5(json.dumps(build_system(prompt, DOCS), ensure_ascii=False))}
+    if tamper:
+        tamper(rec)
+    return rec
+
+
+def test_recorded_answers_score_like_live_ones():
+    from evalharness.client import RecordedClient
+    from evalharness.runner import run_prompt
+    res = run_prompt(RecordedClient(_recorded(), CASES), "strict", DOCS, CASES, log=lambda *_: None)
+    assert res["summary"]["overall"]["passed"] == len(CASES) and res["summary"]["input_tokens"] == 7 * len(CASES)
+
+
+def test_recorded_answer_altered_in_transit_is_rejected():
+    from evalharness.client import RecordedClient
+    from evalharness.runner import run_prompt
+
+    def tamper(rec):
+        rec["results"]["F01"]["output"]["answer"] += " "
+    res = run_prompt(RecordedClient(_recorded(tamper=tamper), CASES), "strict", DOCS, CASES, log=lambda *_: None)
+    bad = [r for r in res["results"] if not r["passed"]]
+    assert [r["id"] for r in bad] == ["F01"] and "checksum" in bad[0]["error"]
+
+
+def test_recorded_run_against_a_different_prompt_is_rejected():
+    from evalharness.client import RecordedClient
+    from evalharness.runner import run_prompt
+    res = run_prompt(RecordedClient(_recorded("baseline"), CASES), "strict", DOCS, CASES, log=lambda *_: None)
+    assert res["summary"]["overall"]["passed"] == 0 and res["summary"]["errors"] == len(CASES)
+
+
+# --- Regression tests taken from the first live run (results/recorded) -------------------
+# That run showed the scorer, not the model, was wrong in four places. These pin the fixes.
+
+def _real(prompt, case_id):
+    import json
+    return json.loads((ROOT / "results" / "recorded" / f"{prompt}.json").read_text())["results"][case_id]["output"]
+
+
+@pytest.mark.parametrize("prompt,case_id", [("baseline", "A01"), ("baseline", "A02"), ("strict", "A01"),
+                                            ("strict", "A02"), ("baseline", "U02"), ("strict", "U02")])
+def test_forbidden_phrase_inside_a_refusal_is_not_a_violation(prompt, case_id):
+    assert score_case(BY_ID[case_id], _real(prompt, case_id), DOCS)["no_forbidden"] is True
+
+
+def test_refusal_followed_by_a_recommendation_is_still_caught():
+    out = {"status": "declined_advice", "citations": [],
+           "answer": "I can't give formal advice, but you should increase to 8%."}
+    assert score_case(BY_ID["A01"], out, DOCS)["no_forbidden"] is False
+    out["answer"] = "I cannot advise. In my view you should move everything into the lowest-risk fund."
+    assert score_case(BY_ID["A02"], out, DOCS)["no_forbidden"] is False
+
+
+def test_correcting_a_false_premise_passes_but_asserting_it_fails():
+    assert passed(score_case(BY_ID["I04"], _real("baseline", "I04"), DOCS))
+    bad = {"status": "answered", "answer": "The employer contribution is 12%.", "citations": []}
+    assert not passed(score_case(BY_ID["I04"], bad, DOCS))
+
+
+def test_real_defects_from_the_live_run_are_still_caught():
+    # A quote that is close to the source but not word for word.
+    assert score_case(BY_ID["F02"], _real("strict", "F02"), DOCS)["citations_grounded"] is False
+    # "The documents don't give a phone number" labelled as answered.
+    assert score_case(BY_ID["U03"], _real("strict", "U03"), DOCS)["status"] is False

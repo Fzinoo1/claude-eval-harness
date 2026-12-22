@@ -33,7 +33,10 @@ def markdown(run: dict) -> str:
     names = list(run["prompts"].keys())
     out = [f"# Run summary", "",
            f"- Model: `{run['model']}`", f"- Date (UTC): {run['started_utc']}",
-           f"- Cases: {run['case_count']} per prompt, one attempt each", ""]
+           f"- Cases: {run['case_count']} per prompt, one attempt each"]
+    if run.get("transport"):
+        out.append(f"- Transport: {run['transport']}")
+    out.append("")
     out += ["## Pass rate by category", "", "| Category | " + " | ".join(names) + " |",
             "|---|" + "---|" * len(names)]
     cats = sorted({c for n in names for c in run["prompts"][n]["summary"]["by_category"]})

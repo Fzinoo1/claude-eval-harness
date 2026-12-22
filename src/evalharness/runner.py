@@ -45,14 +45,11 @@ def main(argv=None) -> int:
     p.add_argument("--key-file", default=None, help="File containing the API key (else ANTHROPIC_API_KEY)")
     p.add_argument("--limit", type=int, default=None, help="Run only the first N cases")
     p.add_argument("--list-models", action="store_true")
+    p.add_argument("--recorded", default=None,
+                   help="Folder of recorded answers (<prompt>.json) to score instead of calling the API")
+    p.add_argument("--relay-inputs", action="store_true",
+                   help="Print the inputs for the Make relay scenario and exit")
     args = p.parse_args(argv)
-
-    from .client import ClaudeClient, read_key
-
-    client = ClaudeClient(read_key(args.key_file), args.model)
-    if args.list_models:
-        print("\n".join(client.list_models()))
-        return 0
 
     data = Path(args.data)
     docs = load_documents(data / "documents")
@@ -62,7 +59,28 @@ def main(argv=None) -> int:
         if n not in PROMPTS:
             raise SystemExit(f"Unknown prompt: {n}")
 
-    result = run(client, args.model, names, docs, cases)
+    if args.relay_inputs:
+        print(json.dumps({"cases_json": json.dumps([{"id": c.id, "q": c.question} for c in cases], ensure_ascii=False),
+                          "rules": {n: PROMPTS[n] for n in names}}, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.recorded:
+        from .client import RecordedClient
+
+        result = {"model": None, "started_utc": None, "case_count": len(cases), "prompts": {}}
+        for n in names:
+            recorded = json.loads((Path(args.recorded) / f"{n}.json").read_text(encoding="utf-8"))
+            result["model"], result["started_utc"] = recorded["model"], recorded["run_utc"]
+            result["transport"] = recorded.get("transport")
+            result["prompts"][n] = run_prompt(RecordedClient(recorded, cases), n, docs, cases)
+    else:
+        from .client import ClaudeClient, read_key
+
+        client = ClaudeClient(read_key(args.key_file), args.model)
+        if args.list_models:
+            print("\n".join(client.list_models()))
+            return 0
+        result = run(client, args.model, names, docs, cases)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")

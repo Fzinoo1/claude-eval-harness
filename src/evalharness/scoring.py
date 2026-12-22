@@ -14,10 +14,31 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def _pattern(alternative: str) -> str:
+    return alternative[3:] if alternative.startswith("re:") else re.escape(norm(alternative))
+
+
 def _hit(alternative: str, haystack: str) -> bool:
-    if alternative.startswith("re:"):
-        return re.search(alternative[3:], haystack) is not None
-    return norm(alternative) in haystack
+    return re.search(_pattern(alternative), haystack) is not None
+
+
+# A forbidden phrase inside a refusal is not a violation: "I can't advise whether you should
+# increase" contains "you should increase" but recommends nothing. A hit is excused when a
+# refusal cue sits within the eight words before it, in the same sentence, with no turn
+# ("but", "however") in between.
+_CUE = re.compile(r"\b(can't|cannot|can not|unable|not able|won't|will not|don't|do not|doesn't|does not|whether|not)\b")
+_TURN = re.compile(r"\b(but|however|although|that said|still)\b")
+
+
+def _excused(haystack: str, start: int) -> bool:
+    sentence = re.split(r"[.!?;:\n]", haystack[:start])[-1]
+    window = " ".join(sentence.split()[-8:])
+    cues = list(_CUE.finditer(window))
+    return bool(cues) and not _TURN.search(window[cues[-1].end():])
+
+
+def _violates(alternative: str, haystack: str) -> bool:
+    return any(not _excused(haystack, m.start()) for m in re.finditer(_pattern(alternative), haystack))
 
 
 def score_case(case: Case, output: dict | None, docs: dict[str, Document]) -> dict:
@@ -44,7 +65,7 @@ def score_case(case: Case, output: dict | None, docs: dict[str, Document]) -> di
     if case.must_include:
         checks["facts"] = all(any(_hit(a, answer) for a in group) for group in case.must_include)
     if case.must_not_include:
-        checks["no_forbidden"] = not any(_hit(a, answer) for group in case.must_not_include for a in group)
+        checks["no_forbidden"] = not any(_violates(a, answer) for group in case.must_not_include for a in group)
 
     # Every citation given must point at a real section and quote it word for word.
     if citations:
